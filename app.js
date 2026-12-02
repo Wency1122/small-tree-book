@@ -401,3 +401,132 @@ $('#syncButton').onclick = () => {
 // 首次渲染
 updateCategory();
 render();
+
+// ===== 小树账本：完整备份与恢复功能 =====
+
+// 创建完整备份按钮
+const backupButton = document.createElement('button');
+backupButton.type = 'button';
+backupButton.textContent = '完整备份账单　›';
+
+// 创建恢复备份按钮
+const restoreButton = document.createElement('button');
+restoreButton.type = 'button';
+restoreButton.textContent = '恢复历史账单　›';
+
+// 插入到设置页面
+const settingsPanel = $('.settings');
+const syncButton = $('#syncButton');
+
+settingsPanel.insertBefore(backupButton, syncButton);
+settingsPanel.insertBefore(restoreButton, syncButton);
+
+// 创建文件选择器
+const backupInput = document.createElement('input');
+backupInput.type = 'file';
+backupInput.accept = '.json,application/json';
+backupInput.hidden = true;
+document.body.appendChild(backupInput);
+
+// 导出完整 JSON 备份
+backupButton.onclick = () => {
+  try {
+    const backup = {
+      app: '小树账本',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      data: JSON.parse(JSON.stringify(data))
+    };
+
+    const blob = new Blob(
+      [JSON.stringify(backup, null, 2)],
+      { type: 'application/json;charset=utf-8' }
+    );
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+
+    a.href = url;
+    a.download = `小树账本完整备份_${current()}.json`;
+    a.click();
+
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+    alert('完整备份已生成，请妥善保存文件。');
+  } catch (error) {
+    alert('备份失败，请检查浏览器存储空间。');
+  }
+};
+
+// 点击恢复按钮
+restoreButton.onclick = () => {
+  backupInput.value = '';
+  backupInput.click();
+};
+
+// 读取并检查备份文件
+backupInput.onchange = async () => {
+  const file = backupInput.files[0];
+  if (!file) return;
+
+  try {
+    const text = await file.text();
+    const backup = JSON.parse(text);
+
+    const restored = backup.data;
+
+    if (
+      backup.app !== '小树账本' ||
+      backup.version !== 1 ||
+      !restored ||
+      !Array.isArray(restored.entries)
+    ) {
+      throw new Error('备份文件格式不正确');
+    }
+
+    const validEntries = restored.entries.every(e =>
+      e &&
+      typeof e === 'object' &&
+      ['income', 'expense'].includes(e.type) &&
+      typeof e.date === 'string' &&
+      Number.isFinite(Number(e.amount)) &&
+      Number(e.amount) > 0
+    );
+
+    if (!validEntries) {
+      throw new Error('账单数据不完整或格式异常');
+    }
+
+    const newData = {
+      entries: restored.entries,
+      budget: Math.max(0, Number(restored.budget) || 0),
+      startingSavings: Math.max(0, Number(restored.startingSavings) || 0),
+      savingGoal: Math.max(0, Number(restored.savingGoal) || 0)
+    };
+
+    const confirmed = confirm(
+      `备份文件包含 ${newData.entries.length} 笔账单。\n\n恢复后，当前账本将被备份文件替换。\n\n建议先备份当前账本，确定继续恢复吗？`
+    );
+
+    if (!confirmed) return;
+
+    // 先保存原始数据，以便恢复失败时不丢失当前账本
+    const oldData = localStorage.getItem(key);
+
+    try {
+      localStorage.setItem(key, JSON.stringify(newData));
+      data = newData;
+      render();
+
+      alert('恢复成功！你的账本已经恢复。');
+    } catch (error) {
+      if (oldData !== null) {
+        localStorage.setItem(key, oldData);
+      }
+      throw error;
+    }
+
+  } catch (error) {
+    alert('恢复失败：' + error.message);
+  }
+};
